@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Greyhound Swim Rig Preview</title>
+<style>
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  body { margin: 0; background: #0b1914; color: #f8fafc; padding: 14px; display: flex; flex-direction: column; align-items: center; }
+  h2 { margin: 0 0 10px; font-size: 16px; color: #fbbf24; letter-spacing: 0.4px; }
+  canvas { width: 100%; max-width: 520px; aspect-ratio: 16/9; border-radius: 12px; border: 1px solid rgba(251,191,36,0.4); background: #0284c7; display: block; }
+  .panel { width: 100%; max-width: 520px; background: #132a21; border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 12px; margin-top: 12px; }
+  .row { display: flex; justify-content: space-between; align-items: center; margin: 8px 0; gap: 10px; font-size: 13px; }
+  input[type="range"] { flex: 1; accent-color: #fbbf24; }
+  .coats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  button { background: #1e4234; color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 8px; padding: 7px 11px; font-size: 12px; font-weight: 700; cursor: pointer; }
+  button.active { background: #fbbf24; color: #111; border-color: #fbbf24; }
+  .export { width: 100%; margin-top: 10px; background: linear-gradient(180deg, #fbbf24, #d97706); color: #111; padding: 10px; font-size: 13px; }
+</style>
+</head>
+<body>
+  <h2>🏊 Greyhound 2D Skeletal Swim Rig</h2>
+  <canvas id="cv" width="800" height="450"></canvas>
+
+  <div class="panel">
+    <div class="row">
+      <span>Paddle Speed</span>
+      <input id="spd" type="range" min="1.5" max="7" step="0.1" value="3.8">
+      <span id="spdVal">3.8</span>
+    </div>
+    <div class="row">
+      <span>Front Reach Height</span>
+      <input id="reach" type="range" min="0.5" max="1.25" step="0.05" value="1.0">
+      <span id="reachVal">1.00</span>
+    </div>
+    <div class="row">
+      <span>Paw Bend Angle</span>
+      <input id="paw" type="range" min="0.1" max="0.9" step="0.05" value="0.45">
+      <span id="pawVal">0.45</span>
+    </div>
+    <div class="coats" id="coatBtns"></div>
+    <button class="export" onclick="exportSpriteSheet()">📸 Export 4-Frame Sprite Sheet (PNG)</button>
+  </div>
+
+<script>
+const COATS = {
+  'Brindle':     { base: '#b87d43', stripe: '#3b2313', belly: '#dfbe99', far: '#7c5128' },
+  'Black':       { base: '#1f2428', stripe: '#0d1012', belly: '#374151', far: '#111417' },
+  'Blue':        { base: '#64748b', stripe: '#475569', belly: '#94a3b8', far: '#475569' },
+  'Fawn':        { base: '#d6a46c', stripe: '#b8834a', belly: '#edd0ae', far: '#9c7246' },
+  'Red Fawn':    { base: '#c45b28', stripe: '#963e14', belly: '#e59a73', far: '#853915' },
+  'White':       { base: '#f1f5f9', stripe: '#cbd5e1', belly: '#ffffff', far: '#cbd5e1' }
+};
+let activeCoat = 'Brindle';
+
+const coatBtns = document.getElementById('coatBtns');
+Object.keys(COATS).forEach(name => {
+  const b = document.createElement('button');
+  b.textContent = name;
+  if (name === activeCoat) b.className = 'active';
+  b.onclick = () => {
+    activeCoat = name;
+    [...coatBtns.children].forEach(c => c.classList.remove('active'));
+    b.className = 'active';
+  };
+  coatBtns.appendChild(b);
+});
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const spdEl = document.getElementById('spd');
+const reachEl = document.getElementById('reach');
+const pawEl = document.getElementById('paw');
+
+spdEl.oninput = () => document.getElementById('spdVal').textContent = spdEl.value;
+reachEl.oninput = () => document.getElementById('reachVal').textContent = Number(reachEl.value).toFixed(2);
+pawEl.oninput = () => document.getElementById('pawVal').textContent = Number(pawEl.value).toFixed(2);
+
+function drawLimb(c, x, y, upperLen, lowerLen, pawLen, a1, a2, a3, color, thickness) {
+  c.save();
+  c.translate(x, y);
+  c.strokeStyle = color;
+  c.lineCap = 'round';
+  c.lineJoin = 'round';
+
+  c.rotate(a1);
+  c.lineWidth = thickness;
+  c.beginPath(); c.moveTo(0, 0); c.lineTo(upperLen, 0); c.stroke();
+
+  c.translate(upperLen, 0);
+  c.rotate(a2);
+  c.lineWidth = thickness * 0.72;
+  c.beginPath(); c.moveTo(0, 0); c.lineTo(lowerLen, 0); c.stroke();
+
+  c.translate(lowerLen, 0);
+  c.rotate(a3);
+  c.lineWidth = thickness * 0.65;
+  c.beginPath(); c.moveTo(0, 0); c.lineTo(pawLen, 0); c.stroke();
+  c.restore();
+}
+
+function drawGreyhoundSwim(c, cx, cy, phase, coatName, reachMult, pawBend) {
+  const pal = COATS[coatName];
+  c.save();
+  c.translate(cx, cy);
+
+  // Opposite leg phases (true 1-forward / 1-backward alternating paddle)
+  const fRight = Math.sin(phase);
+  const fLeft  = Math.sin(phase + Math.PI);
+  const hLeft  = Math.sin(phase + 0.35);
+  const hRight = Math.sin(phase + Math.PI + 0.35);
+
+  const frontAngles = (s) => {
+    // s > 0: reaching straight forward inline with belly, paw bent slightly downward
+    // s < 0: sweeping downward & straight backward under chest
+    if (s >= 0) {
+      const lift = s * reachMult;
+      return {
+        a1: -0.15 * lift,
+        a2: 0.12 * lift,
+        a3: pawBend * lift
+      };
+    } else {
+      const pull = -s;
+      return {
+        a1: 0.55 + pull * 1.95,
+        a2: 0.35 - pull * 0.3,
+        a3: 0.25
+      };
+    }
+  };
+
+  const hindAngles = (s) => {
+    // Alternates forward tuck vs straight backward kick inline with belly
+    if (s >= 0) {
+      return { a1: 1.95 - s * 0.65, a2: -0.85 + s * 0.35, a3: 0.45 };
+    } else {
+      const kick = -s;
+      return { a1: 1.95 + kick * 0.95, a2: -0.85 + kick * 0.75, a3: 0.25 };
+    }
+  };
+
+  // 1. Far-side (Left) Legs behind body
+  const fl = frontAngles(fLeft);
+  const hl = hindAngles(hLeft);
+  drawLimb(c, 58, 12, 46, 44, 15, fl.a1, fl.a2, fl.a3, pal.far, 12);
+  drawLimb(c, -74, 6, 48, 48, 16, hl.a1, hl.a2, hl.a3, pal.far, 14);
+
+  // 2. Long straight whip tail inline with back
+  c.strokeStyle = pal.base;
+  c.lineWidth = 6;
+  c.lineCap = 'round';
+  c.beginPath();
+  c.moveTo(-88, -12);
+  c.quadraticCurveTo(-132, -10 + Math.sin(phase) * 3, -168, -13);
+  c.stroke();
+
+  // 3. Lean straight horizontal greyhound torso, neck & head
+  c.fillStyle = pal.base;
+  c.beginPath();
+  // Top line: straight ruler-flat snout -> forehead -> neck -> back -> rump
+  c.moveTo(148, -14); // nose tip
+  c.lineTo(116, -21); // forehead
+  c.lineTo(76, -18);  // neck top
+  c.lineTo(-10, -18); // spine
+  c.lineTo(-88, -12); // rump
+  // Bottom line: wasp waist -> deep chest -> throat -> chin
+  c.quadraticCurveTo(-55, 10, -25, 4);   // tucked wasp waist
+  c.quadraticCurveTo(28, 28, 72, 16);    // deep brisket/chest
+  c.lineTo(114, -4);                     // throat
+  c.lineTo(148, -10);                    // lower jaw
+  c.closePath();
+  c.fill();
+
+  // Tiger brindle stripes along torso
+  if (coatName === 'Brindle') {
+    c.save();
+    c.clip();
+    c.strokeStyle = pal.stripe;
+    c.lineWidth = 3.5;
+    for (let sx = -70; sx <= 55; sx += 11) {
+      c.beginPath();
+      c.moveTo(sx, -20);
+      c.quadraticCurveTo(sx - 4, 0, sx + 3, 24);
+      c.stroke();
+    }
+    c.restore();
+  }
+
+  // Ear laid flat back, eye & nose detail
+  c.fillStyle = pal.far;
+  c.beginPath();
+  c.ellipse(104, -17, 11, 4.5, -0.15, 0, Math.PI * 2);
+  c.fill();
+  c.fillStyle = '#0f172a';
+  c.beginPath(); c.arc(124, -15, 2.3, 0, Math.PI * 2); c.fill();
+  c.beginPath(); c.arc(148, -12, 2.8, 0, Math.PI * 2); c.fill();
+
+  // 4. Near-side (Right) Legs in front of body
+  const fr = frontAngles(fRight);
+  const hr = hindAngles(hRight);
+  drawLimb(c, 58, 12, 46, 44, 15, fr.a1, fr.a2, fr.a3, pal.base, 13);
+  drawLimb(c, -74, 6, 48, 48, 16, hr.a1, hr.a2, hr.a3, pal.base, 15);
+
+  c.restore();
+}
+
+let start = performance.now();
+function loop(now) {
+  const t = (now - start) / 1000;
+  const W = cv.width, H = cv.height;
+  const waterY = H * 0.45;
+
+  // Sky / pool room wall
+  ctx.fillStyle = '#bae6fd';
+  ctx.fillRect(0, 0, W, waterY);
+  // Pool coping edge
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(0, waterY - 12, W, 12);
+  // Clear turquoise pool water
+  const grad = ctx.createLinearGradient(0, waterY, 0, H);
+  grad.addColorStop(0, '#0ea5e9');
+  grad.addColorStop(1, '#0369a1');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, waterY, W, H - waterY);
+
+  // Greyhound positioned right at top water surface (head, neck & upper back above water)
+  const bob = Math.sin(t * 4) * 1.5;
+  const phase = t * Number(spdEl.value) * 2.2;
+  drawGreyhoundSwim(ctx, W * 0.5, waterY + 6 + bob, phase, activeCoat, Number(reachEl.value), Number(pawEl.value));
+
+  // Translucent submerged water overlay below waterY
+  ctx.fillStyle = 'rgba(2, 132, 199, 0.46)';
+  ctx.fillRect(0, waterY, W, H - waterY);
+
+  // Surface wake line along waterY
+  ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(W * 0.25, waterY);
+  ctx.lineTo(W * 0.72, waterY);
+  ctx.stroke();
+
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+function exportSpriteSheet() {
+  const out = document.createElement('canvas');
+  out.width = 1600;
+  out.height = 400;
+  const octx = out.getContext('2d');
+  const phases = [Math.PI * 0.5, Math.PI, Math.PI * 1.5, 0];
+  phases.forEach((ph, i) => {
+    drawGreyhoundSwim(octx, 200 + i * 400, 175, ph, 'Brindle', Number(reachEl.value), Number(pawEl.value));
+  });
+  const a = document.createElement('a');
+  a.href = out.toDataURL('image/png');
+  a.download = 'swim_sprite.png';
+  a.click();
+}
+</script>
+</body>
+</html>
